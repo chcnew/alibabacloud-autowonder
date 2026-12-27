@@ -194,6 +194,11 @@ public class ExecutorUpdateService {
 
     // ---------------------------------------------------------------- manual upgrades
 
+    private boolean unsupportedClient(ExecutorDO executor) {
+        return ExecutorLaunchOptionsService.CLIENT_KIND_CODEX.equals(executor.getClientKind())
+                || (registry.isOnline(executor.getId()) && !supportsUpgrade(executor.getId()));
+    }
+
     public ExecutorUpdateVO updateOne(long executorId, long tenantId, Long userId) {
         ExecutorDO executor = executorDao.findById(executorId);
         if (executor == null || !Objects.equals(executor.getTenantId(), tenantId)) {
@@ -206,7 +211,7 @@ public class ExecutorUpdateService {
         if (comparison.isPresent() && comparison.getAsInt() >= 0) {
             throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.update.up_to_date", new Object[]{target}, "执行器版本不低于目标版本 " + target + "，无需升级");
         }
-        if (registry.isOnline(executorId) && !supportsUpgrade(executorId)) {
+        if (unsupportedClient(executor)) {
             throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.update.unsupported", null, "当前客户端不支持远程升级，请先在本地升级客户端");
         }
         if (taskDao.findActiveByExecutor(tenantId, executorId) != null) {
@@ -277,7 +282,7 @@ public class ExecutorUpdateService {
                         SystemMessages.render("executor.update.skip.active", null, "已有升级任务进行中"), "ACTIVE_TASK"));
                 continue;
             }
-            if (registry.isOnline(executorId) && !supportsUpgrade(executorId)) {
+            if (unsupportedClient(executor)) {
                 skipped.add(new ExecutorUpdateSkipVO(executorId, executor.getName(),
                         SystemMessages.render("executor.update.skip.unsupported", null, "客户端不支持远程升级"), "UNSUPPORTED_CLIENT"));
                 continue;

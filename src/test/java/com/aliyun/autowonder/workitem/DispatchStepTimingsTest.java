@@ -54,6 +54,22 @@ class DispatchStepTimingsTest {
     }
 
     @Test
+    void humanHandoffClosesTimingWithoutPassingTheGateOrInventingAStart() {
+        var end = event(2, 10, 1, "step.waiting", 15_000);
+        var d = dispatch("SUCCEEDED", 30_000L);
+        var steps = List.of(step(1));
+        var now = new Date(90_000);
+        var events = List.of(event(1, 10, 1, "step.started", 10_000), end);
+        var timing = DispatchStepTimings.buildProgress(d, events, steps, now).getFirst();
+        assertEquals("waiting", timing.getStatus());
+        assertEquals(5_000L, timing.getDurationMs());
+        var missingStart = DispatchStepTimings.buildProgress(d, List.of(end), steps, now).getFirst();
+        assertEquals("waiting", missingStart.getStatus());
+        assertNull(missingStart.getDurationMs());
+        assertEquals("failed", DispatchStepTimings.buildProgress(dispatch("FAILED", 30_000L), events, steps, now).getFirst().getStatus());
+    }
+
+    @Test
     void freezesIncompleteIntervalsAfterTerminationOrPause() {
         for (String status : List.of("FAILED", "CANCELED", "SUCCEEDED", "PAUSED")) {
             var rows = DispatchStepTimings.build(dispatch(status, 30_000L),

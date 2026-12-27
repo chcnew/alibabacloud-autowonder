@@ -461,7 +461,7 @@ public class ExecutorService {
             vo.setRestartSupported(supported); vo.setUpdateRestartSupported(supported);
             vo.setRestartPolicySupported(supported); vo.setLaunchCommandSupported(supported);
         }
-        if (updateService != null) {
+        if (updateService != null && !ExecutorLaunchOptionsService.CLIENT_KIND_CODEX.equals(e.getClientKind())) {
             String target = managed
                     ? updateService.managedTargetVersion() : updateService.targetVersion();
             vo.setTargetVersion(target);

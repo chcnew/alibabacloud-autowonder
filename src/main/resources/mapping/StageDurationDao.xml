@@ -128,7 +128,7 @@
             <otherwise>(NULL)</otherwise>
         </choose>
           AND e.event_type IN ('step.started', 'step.completed', 'step.failed', 'step.fix_required', 'step.reused', 'step.skipped', 'step.stale',
-              'step.cancelled', 'step.blocked', 'step.timing', 'session.interrupted', 'session.failed', 'session.cancelled',
+              'step.cancelled', 'step.blocked', 'step.waiting', 'step.timing', 'session.interrupted', 'session.failed', 'session.cancelled',
               'session.resumed', 'dispatch.paused', 'dispatch.resumed', 'dispatch.recovered', 'dispatch.executor_failover',
               'dispatch.failed', 'dispatch.cancelled', 'dispatch.completed')
         ORDER BY e.dispatch_id ASC, e.id ASC

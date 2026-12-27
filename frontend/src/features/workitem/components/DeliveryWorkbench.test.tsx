@@ -571,6 +571,7 @@ describe('Delivery workbench', () => {
         stepTimings: [
           { stepId: 10088, name: '收集工单执行日志', status: 'done', durationMs: 3000 },
           { stepId: 10131, name: '分析日志、总结报告并提交 CR', status: 'interrupted', durationMs: 2000 },
+          { stepId: 10132, name: '确认报告', status: 'waiting', durationMs: null },
         ],
       }],
     };
@@ -583,5 +584,9 @@ describe('Delivery workbench', () => {
     expect(within(interrupted).getByText(/2秒/)).toBeInTheDocument();
     await act(async () => { await i18n.changeLanguage('en-US'); });
     expect(within(details).getByText(/Ended without a completion record/)).toBeInTheDocument();
+    expect(within(details).getByText(/Handed off for human confirmation/)).toBeInTheDocument();
+    await act(async () => { await i18n.changeLanguage('zh-CN'); });
+    fireEvent.click(screen.getByRole('tab', { name: 'SDLC 阶段耗时' }));
+    expect(within(screen.getByTestId('step-duration-chart')).getByText('已交接，等待人工确认')).toBeInTheDocument();
   });
 });

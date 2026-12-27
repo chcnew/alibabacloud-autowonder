@@ -12,6 +12,7 @@ usage() {
   cat <<'EOF'
 Usage:
   e2e-tests/verify.sh --start --project-root PATH [--mode image] [--with-sls] [--keep-on-failure] [--no-install] [--startup-timeout SECONDS]
+  e2e-tests/verify.sh --dev --project-root PATH [--startup-timeout SECONDS]
   e2e-tests/verify.sh --status --project-root PATH
   e2e-tests/verify.sh --logs [--follow] --project-root PATH
   e2e-tests/verify.sh --check [--with-runtime] --project-root PATH
@@ -28,7 +29,7 @@ project_root=""
 mode="image"
 keep_on_failure=0
 follow_logs=0
-startup_timeout=180
+unset startup_timeout
 bootstrap_install=1
 with_runtime=0
 with_sls=0
@@ -44,6 +45,7 @@ set_operation() {
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --start) set_operation start; shift ;;
+    --dev) set_operation dev; shift ;;
     --status) set_operation status; shift ;;
     --logs) set_operation logs; shift ;;
     --check) set_operation check; shift ;;
@@ -73,7 +75,40 @@ done
 [[ "$with_sls" == 0 || "$operation" == start ]] || { printf 'FATAL: --with-sls requires --start\n' >&2; exit 2; }
 [[ -n "$project_root" ]] || { printf 'FATAL: --project-root is required\n' >&2; exit 2; }
 [[ "$mode" == "image" ]] || { printf 'FATAL: only --mode image is supported\n' >&2; exit 2; }
+if [[ "$operation" == dev ]]; then
+  startup_timeout="${startup_timeout-600}"
+else
+  startup_timeout="${startup_timeout-180}"
+fi
 [[ "$startup_timeout" =~ ^[1-9][0-9]*$ ]] || { printf 'FATAL: startup timeout must be a positive integer\n' >&2; exit 2; }
+
+if [[ "$operation" == dev ]]; then
+  [[ "$keep_on_failure" == 0 && "$follow_logs" == 0 && "$bootstrap_install" == 1 ]] || {
+    printf 'FATAL: --dev does not support --keep-on-failure, --follow or --no-install\n' >&2
+    exit 2
+  }
+  project_root="$(cd -- "$project_root" && pwd -P)"
+  [[ -f "$project_root/pom.xml" && -x "$project_root/start-local.sh" ]] || {
+    printf 'FATAL: not an AutoWonder worktree: %s\n' "$project_root" >&2
+    exit 2
+  }
+  if ! command -v javac >/dev/null && [[ -x "$HOME/.local/opt/autowonder-jdk21/bin/javac" ]]; then
+    export JAVA_HOME="$HOME/.local/opt/autowonder-jdk21"
+    export PATH="$JAVA_HOME/bin:$PATH"
+  fi
+  export AW_DEV_STARTUP_TIMEOUT="$startup_timeout"
+  export SPRING_PROFILES_ACTIVE=local,local-storage-dev SERVER_ADDRESS=127.0.0.1 SERVER_PORT=7001
+  export OSS_ENABLED=false S3_ENABLED=false LOCAL_OBJECT_STORAGE_ENABLED=true OSS_BUCKET=autowonder-dev
+  export LOCAL_OBJECT_STORAGE_BASE_URL=http://127.0.0.1:7001 AUTOWONDER_PUBLIC_BASE_URL=http://127.0.0.1:7001
+  export LOCAL_OBJECT_STORAGE_DIRECTORY="${LOCAL_OBJECT_STORAGE_DIRECTORY:-$HOME/.local/share/autowonder/wsl-dev/objects}"
+  (umask 077; mkdir -p -- "$LOCAL_OBJECT_STORAGE_DIRECTORY") || exit 1
+  if [[ -L "$LOCAL_OBJECT_STORAGE_DIRECTORY" || ! -O "$LOCAL_OBJECT_STORAGE_DIRECTORY" || ! -w "$LOCAL_OBJECT_STORAGE_DIRECTORY" ]]; then
+    printf 'FATAL: local object storage must be a writable directory owned by the current user\n' >&2
+    exit 1
+  fi
+  export AW_LOCAL_API_URL=http://127.0.0.1:7001
+  exec "$project_root/start-local.sh"
+fi
 
 write_result() {
   local verdict="$1" phase="$2" kind="$3"

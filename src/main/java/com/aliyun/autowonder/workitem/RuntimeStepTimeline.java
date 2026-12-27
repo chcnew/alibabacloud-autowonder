@@ -137,6 +137,11 @@ class RuntimeStepTimeline {
         return order == latestOrder ? "active" : "pending";
     }
 
+    boolean waitingForHuman(SdlcStepDO step) {
+        var state = stateByOrder.get(step.getStepOrder());
+        return state != null && "step.waiting".equals(state.getEventType());
+    }
+
     boolean isCurrent(SdlcStepDO step) {
         return latestOrder != null && Objects.equals(latestOrder, step.getStepOrder());
     }
@@ -245,7 +250,7 @@ class RuntimeStepTimeline {
     }
 
     private static final Set<String> TERMINAL_EVENT_TYPES = Set.of(
-            "step.completed", "step.failed", "step.reused", "step.stale", "step.skipped", "step.cancelled", "step.blocked",
+            "step.completed", "step.failed", "step.reused", "step.stale", "step.skipped", "step.cancelled", "step.blocked", "step.waiting",
             "dispatch.failed", "dispatch.cancelled", "dispatch.completed");
     private static final Set<String> STOP_EVENTS = Set.of("session.interrupted", "session.failed",
             "session.cancelled", "dispatch.paused");

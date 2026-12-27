@@ -74,7 +74,7 @@ class ExecutorI18nBoundaryTest {
                 "reasoningEffort 仅支持 max/xhigh/high/medium/low/none", "reasoningEffort only supports max/xhigh/high/medium/low/none.");
         for (ErrorCode code : List.of(ErrorCode.EXECUTOR_CLIENT_KIND_INVALID, ErrorCode.MCP_TOOL_ARGUMENT_INVALID)) {
             boundary(() -> ExecutorLaunchOptionsService.requireCreatableClientKind("CLAUDE_CODE", code), code.getCode(), 200,
-                    "clientKind 仅支持 QODER_CLI/QODER_CN_CLI", "clientKind only supports QODER_CLI/QODER_CN_CLI.");
+                    "clientKind 仅支持 QODER_CLI/QODER_CN_CLI/CODEX_CLI", "clientKind only supports QODER_CLI/QODER_CN_CLI/CODEX_CLI.");
         }
     }
 
@@ -91,6 +91,7 @@ class ExecutorI18nBoundaryTest {
         assertEquals("Platform memory (recommended)", english.getMemoryModes().get(0).getLabel());
         assertEquals("AutoWonder supplies platform memory", english.getMemoryModes().get(0).getDescription());
         assertEquals("International Qoder CLI Executor", ExecutorLaunchOptionsService.creatableClientKinds().get(0).getDescription());
+        assertEquals("Local Codex CLI Executor", ExecutorLaunchOptionsService.creatableClientKinds().get(2).getDescription());
         assertEquals("Auto (default)", english.getModels().get(0).getLabel());
         assertEquals("Qwen3.8-Max", english.getModels().get(5).getLabel());
         assertEquals("1M", english.getContextWindows().get(0).getLabel());
@@ -106,6 +107,7 @@ class ExecutorI18nBoundaryTest {
         assertEquals(List.of("自动（默认）", "<b>旗舰</b>"), options.models(TENANT, "qoder").stream().map(SelectOptionVO::getLabel).toList());
         LocaleContextHolder.setLocale(Locale.CHINA);
         assertEquals("国际版 Qoder CLI 执行器", ExecutorLaunchOptionsService.creatableClientKinds().get(0).getDescription());
+        assertEquals("本地 Codex CLI 执行器", ExecutorLaunchOptionsService.creatableClientKinds().get(2).getDescription());
         assertEquals("平台记忆（推荐）", options.launchOptions(TENANT, "QODER_CN_CLI").getMemoryModes().get(0).getLabel());
     }
 

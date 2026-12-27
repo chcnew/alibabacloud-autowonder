@@ -142,6 +142,11 @@ function incompleteConfigReason(stored: StoredLaunchConfig, provider: string): s
 function buildMockLaunchCommand(id: number, stored: StoredLaunchConfig, fixture: ExecutorFixture,
   os: string, debug: boolean, shell: string | null): Record<string, unknown> {
   const provider = mockProviderFor(fixture.clientKind);
+  if (provider === 'codex') {
+    return { executorId: id, clientKind: fixture.clientKind, provider, os: 'posix', shell: 'bash',
+      memoryMode: stored.memoryMode, model: stored.model, reasoningEffort: stored.reasoningEffort,
+      command: `AWCE_PROVIDER=codex AWCE_EXECUTOR_ID=${id} AWCE_AGENT_MODEL=${stored.model ?? ''} AWCE_REASONING_EFFORT=${stored.reasoningEffort ?? ''} node dist/main.js` };
+  }
   const isQoder = isQoderProvider(provider);
   const runtimeVersion = stored.runtimeVersionPinned && stored.runtimeVersion ? stored.runtimeVersion : MOCK_RUNTIME_VERSION;
   const [major, minor, patch] = runtimeVersion.split('.').map(Number);

@@ -8,6 +8,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LocalHttpObjectStorageTest {
     @Test
+    void diskObjectsSurviveRestartButGrantsDoNot(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        String base = "http://127.0.0.1:7001";
+        var first = new LocalHttpObjectStorage(base, dir);
+        String ref = first.put("dev", "../报告.md", new byte[]{1}).getOssRef();
+        String grant = first.presignPut("dev", "../报告.md", Duration.ofMinutes(1));
+        String token = grant.substring(grant.lastIndexOf('/') + 1);
+        assertTrue(first.upload(token, new byte[]{2, 3}));
+        var restarted = new LocalHttpObjectStorage(base, dir);
+        assertFalse(restarted.upload(token, new byte[]{4}));
+        assertTrue(restarted.exists(ref));
+        assertArrayEquals(new byte[]{2, 3}, restarted.get(ref));
+        assertThrows(ObjectStorage.SizeLimitExceededException.class, () -> restarted.get(ref, 1));
+        try (var files = java.nio.file.Files.list(dir)) {
+            assertTrue(files.findFirst().orElseThrow().getFileName().toString().matches("[0-9a-f]{64}"));
+        }
+        restarted.delete(ref);
+        assertNull(first.get(ref));
+    }
+
+    @Test
     void enforcesBoundedReadsWithoutExposingStoredBytes() {
         LocalHttpObjectStorage storage = new LocalHttpObjectStorage("http://127.0.0.1:7001");
         storage.put("packages", "turn.zip", new byte[]{1, 2, 3});

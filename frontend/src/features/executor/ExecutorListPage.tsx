@@ -71,8 +71,8 @@ export function isClientKindMissing(kind?: string | null): boolean {
   return !kind || !kind.trim();
 }
 
-// 新建执行器仅开放 Qoder 系执行器，其余类型在列表中仍正常展示
-export const CREATABLE_CLIENT_KINDS = CLIENT_KINDS.filter((k) => isQoderClientKind(k.value));
+// 新建仅展示本地可启动的类型，历史类型仍在列表中展示。
+export const CREATABLE_CLIENT_KINDS = CLIENT_KINDS.filter((k) => isQoderClientKind(k.value) || k.value === 'CODEX_CLI');
 
 const EXECUTORS_VIEW_STORAGE_KEY = 'autowonder.executors.view';
 const EXECUTORS_VIEW_OPTIONS = ['agent', 'squad'] as const;
@@ -126,6 +126,7 @@ export function updateStatusColor(status?: string | null): string {
  * ExecutorUpdateService.updateOne 的校验，前端不另立一套规则。
  */
 export function upgradeBlockReason(executor: ExecutorVO): string | null {
+  if (executor.clientKind === 'CODEX_CLI') return i18n.t('executor:remoteUpgradeUnsupported');
   // upgradeAvailable 为 false 有两种成因：版本不低于目标版本，或版本无法比较（从未上报，或
   // 0.2.155-beta.1、dev 这类非稳定版本）。只有前一种是「无需升级」——服务端 updateOne 也只在
   // 比较成功且 >= 0 时才拒绝，所以这里认服务端算好的 versionComparable，不再用 version 是否存在来猜。
@@ -378,7 +379,38 @@ export function ExecutorNameLink({ name, onOpen }: { name: string; onOpen: () =>
   return overflow ? <Tooltip title={name} trigger={['hover', 'focus']}>{link}</Tooltip> : link;
 }
 
-interface CreateExecutorFormValues {
+interface CodexValues {
+  codexModel?: string;
+  codexEffort?: string;
+}
+
+function codexConfig(values: CodexValues) {
+  return { model: values.codexModel?.trim() || null, reasoningEffort: values.codexEffort || null };
+}
+
+function CodexFields() {
+  const { t } = useTranslation('executor');
+  return <>
+    <Alert type="info" showIcon message={t('codexHelp')} />
+    <div className="executor-form-row">
+      <Form.Item label={t('codexModel')} name="codexModel" rules={[{ pattern: /^[a-zA-Z0-9][a-zA-Z0-9_.:/+-]{0,199}$/, message: t('codexModelInvalid') }]}>
+        <Input allowClear placeholder={t('codexDefault')} />
+      </Form.Item>
+      <Form.Item label={t('reasoning')} name="codexEffort">
+        <Select allowClear placeholder={t('codexDefault')} options={[
+          { value: 'low', label: t('reasonLow') }, { value: 'medium', label: t('reasonMedium') },
+          { value: 'high', label: t('reasonHigh') }, { value: 'xhigh', label: t('reasonExtraHigh') },
+        ]} />
+      </Form.Item>
+      <Form.Item label={t('maxConcurrent')} name="maxConcurrentDispatches"
+        rules={[{ required: true, type: 'integer', min: 1, max: 50, message: t('codexConcurrency') }]}>
+        <InputNumber controls={false} min={1} max={50} precision={0} style={{ width: '100%' }} />
+      </Form.Item>
+    </div>
+  </>;
+}
+
+interface CreateExecutorFormValues extends CodexValues {
   agentId: number;
   name: string;
   clientKind: string;
@@ -389,7 +421,7 @@ interface CreateExecutorFormValues {
   contextWindow?: string;
 }
 
-interface StartupFormValues {
+interface StartupFormValues extends CodexValues {
   // 仅历史缺类型执行器出现该项：补选的客户端类型随启动配置一并保存
   clientKind?: string;
   memoryMode: string;
@@ -471,9 +503,10 @@ export function ExecutorListPage() {
   // 历史缺类型执行器的模型参数由补选的表单类型驱动；正常执行器仍用列表记录里的类型
   const startupKindMissing = isClientKindMissing(startupTarget?.clientKind);
   const startupFormClientKind = Form.useWatch('clientKind', startupForm);
-  const startupQoderProvider = qoderProviderForClientKind(
-    startupKindMissing ? startupFormClientKind : startupTarget?.clientKind,
-  );
+  const startupKind = startupKindMissing ? startupFormClientKind : startupTarget?.clientKind;
+  const startupCodex = startupKind === 'CODEX_CLI';
+  const issuedCodex = tokenResult?.clientKind === 'CODEX_CLI';
+  const startupQoderProvider = qoderProviderForClientKind(startupKind);
   const createQoderProvider = createModalOpen ? qoderProviderForClientKind(clientKind) : undefined;
 
   const qoderCatalogQuery = useQuery({
@@ -721,7 +754,8 @@ export function ExecutorListPage() {
 
   const startupConfigured = isLaunchConfigured(startupConfig);
   const startupDraftValues = startupFormValues && startupConfig && !startupKindMissing ? {
-    memoryMode: startupFormValues.memoryMode,
+    memoryMode: startupCodex ? 'platform' : startupFormValues.memoryMode,
+    ...(startupCodex ? codexConfig(startupFormValues) : {}),
     maxConcurrentDispatches: startupFormValues.maxConcurrentDispatches,
     ...(startupQoderProvider ? {
       model: startupFormValues.model,
@@ -735,7 +769,7 @@ export function ExecutorListPage() {
     ? { ...startupDraftValues, version: startupConfig!.version } : null;
   const startupPreviewValid = !startupPreviewConfig || Boolean(startupPreviewConfig.memoryMode
     && Number.isInteger(startupPreviewConfig.maxConcurrentDispatches)
-    && startupPreviewConfig.maxConcurrentDispatches! >= 1 && startupPreviewConfig.maxConcurrentDispatches! <= 9999
+    && startupPreviewConfig.maxConcurrentDispatches! >= 1 && startupPreviewConfig.maxConcurrentDispatches! <= (startupCodex ? 50 : 9999)
     && (!startupQoderProvider || (startupPreviewConfig.model && startupPreviewConfig.reasoningEffort && startupPreviewConfig.contextWindow)));
   const requestStartupCommand = (os: StartupOs) => startupPreviewConfig
     ? previewExecutorLaunchCommand(startupTarget!.id, { os, config: startupPreviewConfig })
@@ -758,9 +792,12 @@ export function ExecutorListPage() {
 
   const createMut = useMutation({
     // 启动配置随执行器一并落库，响应回显的就是数据库保存下来的值
-    mutationFn: ({ agentId, name, clientKind: kind, memoryMode, maxConcurrentDispatches, model, reasoningEffort, contextWindow }:
-      CreateExecutorFormValues) =>
-      createExecutor(agentId, { name, clientKind: kind, memoryMode, maxConcurrentDispatches, model, reasoningEffort, contextWindow }),
+    mutationFn: (values: CreateExecutorFormValues) => {
+      const { agentId, name, clientKind, maxConcurrentDispatches, memoryMode, model, reasoningEffort, contextWindow } = values;
+      return createExecutor(agentId, { name, clientKind, maxConcurrentDispatches,
+        ...(clientKind === 'CODEX_CLI' ? { memoryMode: 'platform', ...codexConfig(values) }
+          : { memoryMode, model, reasoningEffort, contextWindow }) });
+    },
     onSuccess: (data) => {
       setTokenResult(data);
       setCreateModalOpen(false);
@@ -785,7 +822,7 @@ export function ExecutorListPage() {
       } catch {
         return;
       }
-      if (!isQoderClientKind(values.clientKind)) return;
+      if (!CREATABLE_CLIENT_KINDS.some(({ value }) => value === values.clientKind)) return;
       createMut.mutate(values);
     }, 'EXECUTOR');
   };
@@ -917,6 +954,9 @@ export function ExecutorListPage() {
         contextWindow: config.contextWindow ?? undefined,
       });
       setStartupModelInvalid(!config.model);
+    } else if (record.clientKind === 'CODEX_CLI') {
+      startupForm.setFieldsValue({ codexModel: config.model ?? undefined, codexEffort: config.reasoningEffort ?? undefined,
+        maxConcurrentDispatches: config.maxConcurrentDispatches ?? 10 });
     } else {
       startupForm.setFieldsValue({ memoryMode: config.memoryMode ?? 'platform', maxConcurrentDispatches: config.maxConcurrentDispatches ?? 10 });
     }
@@ -965,7 +1005,8 @@ export function ExecutorListPage() {
     try {
       const saved = await updateExecutorLaunchConfig(record.id, {
         ...(kindMissing ? { clientKind: values.clientKind } : {}),
-        memoryMode: values.memoryMode,
+        memoryMode: effectiveKind === 'CODEX_CLI' ? 'platform' : values.memoryMode,
+        ...(effectiveKind === 'CODEX_CLI' ? codexConfig(values) : {}),
         maxConcurrentDispatches: values.maxConcurrentDispatches,
         ...(isQoder ? {
           model: values.model,
@@ -1173,13 +1214,13 @@ export function ExecutorListPage() {
             <Button type="link" size="small"
               onClick={() => openStartupModal(record)}>{t('startup')}</Button>
             {/* 禁用状态的 button 不触发鼠标事件，包一层 span 才能让 Tooltip 浮出拒绝原因。 */}
-            <Tooltip title={blockReason ?? undefined}>
+            {record.clientKind !== 'CODEX_CLI' && <Tooltip title={blockReason ?? undefined}>
               <span>
                 <Button type="link" size="small" disabled={blockReason !== null}
                   loading={updateMut.isPending && updateMut.variables === record.id}
                   onClick={() => runAccessCommand('READ_WRITE', t('accessUpdate'), () => updateMut.mutate(record.id), 'EXECUTOR')}>{t('update')}</Button>
               </span>
-            </Tooltip>
+            </Tooltip>}
             <Popconfirm
               title={t('confirmDelete')}
               open={deleteConfirmId === record.id}
@@ -1219,6 +1260,7 @@ export function ExecutorListPage() {
             <Descriptions.Item label={t('hostname')}>{detail.lastConnectHostname ?? t('notReported')}</Descriptions.Item>
             <Descriptions.Item label={t('createdAt')}>{formatTime(detail.gmtCreate)}</Descriptions.Item>
           </Descriptions>
+          {detail.clientKind === 'CODEX_CLI' ? <Alert type="info" showIcon message={t('codexHelp')} /> : <>
           <ModelUpgradePolicyEditor key={detail.id} executor={detail} />
           <div>
             <Typography.Title level={5}>{t('clientMaintenance')}</Typography.Title>
@@ -1235,6 +1277,7 @@ export function ExecutorListPage() {
               type={detail.restart.status === 'COMPLETED' ? 'success' : ['FAILED', 'TIMED_OUT'].includes(detail.restart.status) ? 'error' : 'info'}
               message={Object.prototype.hasOwnProperty.call(restartLabels, detail.restart.status) ? restartLabels[detail.restart.status] : detail.restart.status} description={restartMessage(detail.restart)} />}
           </div>
+          </>}
           <div>
             <Typography.Title level={5}>{t('credentials')}</Typography.Title>
             <div className="executor-cred-block">
@@ -1434,7 +1477,7 @@ export function ExecutorListPage() {
           <Form.Item label={t('clientKind')} name="clientKind" rules={[{ required: true, message: t('selectType') }]}>
             <ClientKindSelect />
           </Form.Item>
-          <div className="executor-form-row">
+          {clientKind === 'CODEX_CLI' ? <CodexFields /> : <div className="executor-form-row">
             {/* ponytail: typing/keyboard retained; restore pointer controls when rc-input-number supports localized handler labels. */}
             <Form.Item label={t('maxConcurrent')} name="maxConcurrentDispatches"
               rules={[{ required: true, type: 'integer', min: 1, max: 9999, message: t('concurrentValidation') }]}
@@ -1448,7 +1491,7 @@ export function ExecutorListPage() {
                 { value: 'none', label: t('noMemory') },
               ]} />
             </Form.Item>
-          </div>
+          </div>}
           {isQoderClientKind(clientKind) && (
             <div className="executor-form-row">
               <Form.Item label={t('qoderModel')} name="model" rules={[{ required: true, message: t('selectModel') }]}>
@@ -1488,6 +1531,7 @@ export function ExecutorListPage() {
                   onClick={saveFromStartupModal}>{t('saveConfig')}</Button>
               </div>
               <div className="executor-modal-foot-group">
+                {startupCodex ? <Button disabled={Boolean(startupConfigError) || !startupConfigured} onClick={() => copyFromStartupModal()}>{t('copyStartup')}</Button> : <>
                 <CopyCommandActions split disabled={Boolean(startupConfigError) || !startupConfigured}
                   onCopy={(shell) => copyFromStartupModal(shell)} />
                 <Tooltip title={commandApplyBlockReason}>
@@ -1495,6 +1539,7 @@ export function ExecutorListPage() {
                     disabled={Boolean(startupConfigError) || !startupConfigured || Boolean(commandApplyBlockReason)}
                     onClick={() => setRestartPolicyOpen(true)}>{t('applyCommand')}</Button></span>
                 </Tooltip>
+                </>}
               </div>
             </div>
           )
@@ -1527,7 +1572,7 @@ export function ExecutorListPage() {
               <Select options={CREATABLE_CLIENT_KINDS.map(({ value, label }) => ({ value, label }))} />
             </Form.Item>
           )}
-          <div className="executor-form-row">
+          {startupCodex ? <CodexFields /> : <div className="executor-form-row">
             <Form.Item label={t('maxConcurrent')} name="maxConcurrentDispatches"
               rules={[{ required: true, type: 'integer', min: 1, max: 9999, message: t('concurrentValidation') }]}
               extra={t('concurrentHelp')}>
@@ -1540,7 +1585,7 @@ export function ExecutorListPage() {
                 { value: 'none', label: t('noMemory') },
               ]} />
             </Form.Item>
-          </div>
+          </div>}
           {Boolean(startupQoderProvider) && (
             <div className="executor-form-row">
               <Form.Item label={t('qoderModel')} name="model" rules={[{ required: true, message: t('required') }]}>
@@ -1569,17 +1614,17 @@ export function ExecutorListPage() {
           <Typography.Text strong>{t('commandPreview')}</Typography.Text>
           {startupPreviewConfig && <Tag className="executor-tag-sm">{t('unsavedPreview')}</Tag>}
         </div>
-        <div className="executor-os-row">
+        {startupCodex ? <Alert type="info" showIcon message={t('codexStart')} /> : <div className="executor-os-row">
           <OsSegmented value={startupOs} onChange={setStartupOs} />
           <Button className="executor-preview-edit" size="small" type="text" icon={<AwStrokeIcon name="edit" />}
             loading={commandSaving} disabled={Boolean(startupConfigError) || !startupConfigured || !startupPreviewValid}
             onClick={editLaunchCommand}>{t('editFullCommand')}</Button>
-        </div>
+        </div>}
         <CommandPreview text={startupPreview} />
-        <NoticeTip className="executor-command-tip"
+        {!startupCodex && <NoticeTip className="executor-command-tip"
           kind={commandApplyBlockReason ? 'warning' : 'info'}
           title={commandApplyBlockReason ?? t('onlineCommandHelp')}
-          detail={commandApplyBlockReason ? t('onlineCommandHelp') : undefined} />
+          detail={commandApplyBlockReason ? t('onlineCommandHelp') : undefined} />}
         {commandRestart && <div>
           <Typography.Text strong>{t('lastCommandApplication')}</Typography.Text>
           <Alert showIcon style={{ marginTop: 8 }}
@@ -1630,10 +1675,11 @@ export function ExecutorListPage() {
         {tokenResult?.token && (
           <div style={{ marginTop: 16 }}>
             <Typography.Text strong>{t('startupPrefix')}</Typography.Text>
-            <OsSegmented value={startupOs} onChange={setStartupOs} />
+            {issuedCodex ? <Alert type="info" showIcon message={t('codexStart')} /> : <OsSegmented value={startupOs} onChange={setStartupOs} />}
             <CommandPreview text={issuedPreview} />
             <div style={{ marginTop: 12 }}>
-              <CopyCommandActions onCopy={(shell) => copyFromTokenModal(shell)} />
+              {issuedCodex ? <Button type="primary" onClick={() => copyFromTokenModal()}>{t('copyStartup')}</Button>
+                : <CopyCommandActions onCopy={(shell) => copyFromTokenModal(shell)} />}
             </div>
           </div>
         )}

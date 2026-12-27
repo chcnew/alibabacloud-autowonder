@@ -23,13 +23,14 @@ public class ObjectStorageConfig {
     public ObjectStorage localHttpObjectStorage(
             @org.springframework.beans.factory.annotation.Value("${local-object-storage.base-url:http://127.0.0.1:7001}")
             String baseUrl,
+            @org.springframework.beans.factory.annotation.Value("${local-object-storage.directory:}") String directory,
             OssProperties ossProps,
             S3Properties s3Props) {
         if (ossProps.isEnabled() || s3Props.isEnabled()) {
             throw new IllegalStateException(
                     "local-object-storage.enabled is mutually exclusive with oss.enabled and s3.enabled");
         }
-        return new LocalHttpObjectStorage(baseUrl);
+        return new LocalHttpObjectStorage(baseUrl, directory.isBlank() ? null : java.nio.file.Path.of(directory));
     }
 
     @Bean

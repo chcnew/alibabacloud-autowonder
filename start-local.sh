@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # Start both frontend dev server and Java backend locally (for development).
 # Usage: ./start-local.sh
-# Requires: Java 21, Maven, Node.js 18+
-# Prerequisites from src/main/resources/application-local.yml:
-#   MySQL (127.0.0.1:3306, db autowonder), Redis (6379), and an object store
-#   configured through the OSS_* keys. The backend refuses to start unless
-#   AUTOWONDER_JWT_SECRET and AUTOWONDER_SECRET_MASTER_KEY are exported. The
-#   community dependencies compose file publishes other ports and credentials,
-#   so export SPRING_DATASOURCE_URL, SPRING_DATASOURCE_PASSWORD and REDIS_PORT
-#   to match.
+# Requires: Bash 4.3+, Java 21, Maven, Node.js 22+, MySQL 8, Redis 7 and curl.
+# For Docker-free WSL setup, see docs/community/wsl-dev.md.
 set -euo pipefail
+# Separate process groups let cleanup stop both Maven and the JVM it forks.
+set -m
+
+: "${AUTOWONDER_JWT_SECRET:?Set AUTOWONDER_JWT_SECRET before starting development}"
+: "${AUTOWONDER_SECRET_MASTER_KEY:?Set AUTOWONDER_SECRET_MASTER_KEY before starting development}"
 
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_PID=""
@@ -19,14 +18,16 @@ cleanup() {
   echo ""
   echo "==> Stopping services..."
   for pid in "$BACKEND_PID" "$FRONTEND_PID"; do
-    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+    [[ -n "$pid" ]] && kill -- "-$pid" 2>/dev/null || true
   done
   for pid in "$BACKEND_PID" "$FRONTEND_PID"; do
     [[ -n "$pid" ]] && wait "$pid" 2>/dev/null || true
   done
   echo "==> All stopped."
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "==> Starting Java backend (port 7001)..."
 cd "$PROJECT_ROOT"
@@ -34,22 +35,25 @@ cd "$PROJECT_ROOT"
 # would rewrite package-lock.json and fail `npm ci`. The git-commit-id plugin
 # cannot read Git metadata in a linked worktree, so it is skipped as in
 # verify.sh and the Dockerfile.
-mvn spring-boot:run -Dspring-boot.run.profiles=local -DskipFrontend=true -DskipGitCommitId=true &
+mvn -B -ntp spring-boot:run -Dspring-boot.run.profiles="${SPRING_PROFILES_ACTIVE:-local}" \
+  -Dmaven.test.skip=true -DskipFrontend=true -DskipGitCommitId=true &
 BACKEND_PID=$!
 
 echo "==> Starting frontend dev server (port 3000, proxy → localhost:7001)..."
 cd "$PROJECT_ROOT/frontend"
-npm ci
-# --strictPort: without it Vite silently moves to 3001 when 3000 is busy, while
-# the banner and the readiness check below still talk about 3000.
-npx vite --port 3000 --strictPort &
+if [[ ! -x node_modules/.bin/vite ]] || ! cmp -s package-lock.json node_modules/.aw-dev-lock; then
+  npm ci --no-audit --no-fund
+  cp package-lock.json node_modules/.aw-dev-lock
+fi
+node_modules/.bin/vite --port 3000 --strictPort &
 FRONTEND_PID=$!
 
 # mvn compiles before Spring starts and Vite needs a moment to bind, so do not
 # advertise URLs until both really answer. Each process's own error output is
 # interleaved with the others'; if one of them exits, say so instead of waiting.
 echo "==> Waiting for the backend (7001) and Vite (3000) ..."
-deadline=$((SECONDS + 180))
+startup_timeout="${AW_DEV_STARTUP_TIMEOUT:-180}"
+deadline=$((SECONDS + startup_timeout))
 backend_ready=""
 frontend_ready=""
 until [[ -n "$backend_ready" && -n "$frontend_ready" ]]; do
@@ -60,15 +64,15 @@ until [[ -n "$backend_ready" && -n "$frontend_ready" ]]; do
     fi
   done
   if (( SECONDS >= deadline )); then
-    echo "Backend or Vite did not answer within 180 seconds." >&2
+    echo "Backend or Vite did not answer within ${startup_timeout} seconds." >&2
     exit 1
   fi
-  if [[ -z "$backend_ready" ]] && curl -sf -o /dev/null http://localhost:7001/checkpreload.htm; then
+  if [[ -z "$backend_ready" ]] && curl --noproxy 127.0.0.1 -sf --max-time 2 -o /dev/null http://127.0.0.1:7001/checkpreload.htm; then
     backend_ready=1
   fi
   # /@vite/client only exists on a Vite dev server; whatever else holds port 3000
   # would answer `/` with 200 before Vite has even failed on the busy port.
-  if [[ -z "$frontend_ready" ]] && curl -sf -o /dev/null http://localhost:3000/@vite/client; then
+  if [[ -z "$frontend_ready" ]] && curl --noproxy 127.0.0.1 -sf --max-time 2 -o /dev/null http://127.0.0.1:3000/@vite/client; then
     frontend_ready=1
   fi
   sleep 1
@@ -82,4 +86,4 @@ echo "  (Ctrl+C to stop both)"
 echo "============================================"
 echo ""
 
-wait "$BACKEND_PID"
+wait -n "$BACKEND_PID" "$FRONTEND_PID"

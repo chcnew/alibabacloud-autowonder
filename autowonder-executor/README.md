@@ -1,0 +1,180 @@
+# AutoWonder 执行器（awce）：Claude Code / Codex
+
+> 本目录是本地改造版。下列 npm 徽章、上游发布包和历史验证记录对应原 Claude 项目；使用 Codex 请从本目录构建，不要启动上游 npm 包。
+
+[![npm version](https://img.shields.io/npm/v/autowonder-claude-executor)](https://www.npmjs.com/package/autowonder-claude-executor)
+[![npm downloads/week](https://img.shields.io/npm/dw/autowonder-claude-executor)](https://www.npmjs.com/package/autowonder-claude-executor)
+[![CI](https://github.com/kittimzhe/autowonder-claude-executor/actions/workflows/ci.yml/badge.svg)](https://github.com/kittimzhe/autowonder-claude-executor/actions/workflows/ci.yml)
+[![node >= 22](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](package.json)
+[![license MIT](https://img.shields.io/npm/l/autowonder-claude-executor)](LICENSE)
+
+> AutoWonder 社区版的首个第三方开源执行器 —— 用 Claude Code（或任意 MCP 兼容 CLI agent）作为执行引擎。
+> The first open-source third-party executor for the AutoWonder community edition — with Claude Code as the engine.
+
+[English](#english) | 中文
+
+## 这是什么
+
+[AutoWonder](https://github.com/aliyun/alibabacloud-autowonder) 是阿里云的多 Agent 软件交付平台（AI Native SDLC Platform）。它的调度器通过 WebSocket 协议把工单派发给"执行器"（executor daemon），执行器拉起本地 CLI agent 完成工作。
+
+社区版的限制：
+
+- 官方执行器 runtime（`autowonder` npm 包内的 Go daemon）**闭源**；
+- 平台新建执行器只开放 `QODER_CLI` / `QODER_CN_CLI` 两种类型。
+
+本项目实现与官方调度器完全兼容的开源执行器，把引擎换成 **Claude Code**（无头模式），并向上以 MCP 协议（`awdispatch_` dispatch token）与平台通信：
+
+```
+AutoWonder 调度器 (WebSocket /ws/executor?executorId&token)
+        │  TASK_DISPATCH {downloadUrl, md5, signature?, dispatchMcpToken, artifactUploadPath, ...}
+        ▼
+awce daemon（本项目，Node/TypeScript，零运行时依赖）
+        │  ① 下载任务包 zip → md5 + sha256 + Ed25519 验签 → 解压 capsule
+        │  ② 组装上下文（workitem/identity/sdlc/roster/memory/teammates + 恢复检查点）
+        │  ③ 渲染 mcp-config（注入 dispatchMcpToken → 平台 /api/mcp）
+        │  ④ 拉起 claude 无头执行当前 SDLC 步（心跳上报库存，检查点续传）
+        ▼
+Claude Code ──MCP──▶ AutoWonder（112 个平台工具：记忆/技能/工单…）
+        │
+        ▼ 产物：deliverables/ + handoff-proposal.json（FAILURE 文件=失败信号）
+awce daemon ──▶ TASK_ACK / TASK_PROGRESS / TASK_RESULT(V2) / TASK_HANDOFF
+             ──▶ HTTP 上传产物 + 检查点（帧内签名路径）
+```
+
+## 上游 Claude 版本的历史验证记录（不代表本地 Codex 已验收）
+
+✅ **协议面全功能已实现并在真实部署上端到端验证**（社区版 1.0.0，2026-10 立项）。实现规格与协议发现见 [docs/SPEC.md](docs/SPEC.md)。
+
+- [x] 协议精读与实现规格（[docs/SPEC.md](docs/SPEC.md)，含 8 批源码级协议发现）
+- [x] MCP 链路验证：Claude Code ↔ AutoWonder `/api/mcp` 端到端打通（112 工具）
+- [x] 最小 daemon：WS 接入 + TASK_DISPATCH/ACK/PROGRESS/RESULT 主环（平台显示 ONLINE）
+- [x] capsule：任务包下载/校验/解压（整包 md5 + 逐文件 sha256 + UTF-8 安全解压）
+- [x] runner：Claude Code 无头执行 + 事件上报 + `artifacts/FAILURE` 失败信号
+- [x] 产物上传 + handoff 上报（multipart 中继通道，逐文件回执）
+- [x] 端到端验证：本地 AutoWonder 真实派发一轮（dispatch 10002 → SUCCEEDED，39s）
+- [x] 多 Agent 接力：TASK_HANDOFF 双变体验证（AGENT_DISPATCHED 跨角色接力 + HUMAN_ASSIGNED 交还人类）
+- [x] 库存心跳（dispatch_inventory_v1）：容量/在跑/持有上报，服务端按此续租
+- [x] 任务包验签（TASK_PACKAGE_SIGNATURE_V1）：Ed25519 + 公钥钉死 + 过期检查（单测 6 例；社区版打包器未接线签名，收到即强校验）
+- [x] 检查点与崩溃恢复：RECOVERY 快照 + V2 结果（COMPLETION 钉住）+ 实杀进程恢复闭环（kill -9 → 库存对账 → 120s 宽限 → 带检查点的替代派发 → 恢复交付）
+- [x] 原生会话续跑：providerSessionId → `--resume` 优先，引擎不支持时自动降级 fresh + 检查点文本注入
+- [x] 并发池：多派发并行（容量语义实测：声明 N 可用 N−1，服务端为交互/恢复预留一槽）
+- [x] 暂停→恢复闭环：TASK_PAUSE 下行（570ms 停引擎 + paused 检查点）→ control_delivery(retry) → RECOVERY 替补派发 → 检查点接力续跑 → SUCCEEDED
+- [x] package-url 刷新：预签名 URL 过期自动刷新重试（600s TTL）
+- [x] Docker：多阶段构建（~238MB，非 root），容器内 WS 连通实测
+- [x] 上游版本跟进：Community 1.1.0 复测通过（2026-11-24，V089–V113 迁移后全链路派发 SUCCEEDED，零代码改动）
+
+## Codex 快速开始（WSL，工单派发）
+
+先在 WSL 启动 AutoWonder，确认 `http://127.0.0.1:7001/checkpreload.htm` 可访问。另开一个 WSL 终端，使用 Linux 版 Node.js 22+、npm、Python 3 和 Codex CLI；不要使用 Windows 侧的 `codex`。
+
+```bash
+cd /data/code/alibabacloud-autowonder/autowonder-executor
+npm ci && npm run build
+# 未安装时执行 npm install -g @openai/codex
+command -v codex
+codex --version
+codex login status || codex login
+```
+
+在「执行器管理 → 新建执行器」选择 **Codex CLI**，指定数字员工、名称和并发数（1–50）。模型 ID 和推理强度留空时沿用 CLI 默认值。复制平台生成的启动命令，在本目录的 Bash 终端执行，并按提示输入该执行器的 Token。修改配置后需在本地重启。仅在可信的本地开发环境使用。也可手动启动：
+
+```bash
+(
+  export AWCE_PROVIDER=codex
+  export AWCE_WS_URL=ws://127.0.0.1:7001/ws/executor
+  export AWCE_WORKSPACE_ROOT="$HOME/.awce/codex"
+  read -rp 'Executor ID: ' AWCE_EXECUTOR_ID
+  read -rsp 'Executor Token: ' AWCE_EXECUTOR_TOKEN; echo
+  export AWCE_EXECUTOR_ID AWCE_EXECUTOR_TOKEN
+  exec node dist/main.js
+)
+```
+
+看到在线后，给关联的数字员工派一张测试工单，例如「在 deliverables 中创建 hello.txt 并汇报结果」，核对平台的任务状态和产物。按 `Ctrl+C` 停止。不要把令牌粘贴到聊天、启动参数或仓库文件。
+
+- `AWCE_PROVIDER` 默认为 `claude`；`codex` 默认调用 `codex exec --json`，`AWCE_AGENT_BIN` 仅覆盖可执行命令，`AWCE_AGENT_MODEL` 可指定模型，`AWCE_REASONING_EFFORT` 可设为 `low`、`medium`、`high` 或 `xhigh`，省略则沿用 CLI 默认值。
+- Codex 使用 `workspace-write`，从 stdin 读取提示词，按派单注入 MCP 授权，不写 Claude MCP 文件。不要在同一个工作目录混用不同引擎或租户的执行器。建议使用独立的低权限系统用户和 Codex 配置。
+- 同引擎的有效线程 ID 可通过 `exec resume` 续跑；`FRESH`、`FORK` 和跨执行器降级恢复使用新会话，不写入原线程。仅当明确找不到旧会话且尚未启动线程时，才尝试新会话。当前不提供原生线程分叉或平台交互式对话。
+- 本地验证：`npm test`（需要 Python 3）。已使用 Linux Codex CLI 0.180.0 配合模拟调度、MCP 和模型服务测试新会话及同线程续跑；这不等同于实际平台验收。
+
+### Community 1.5.x 对接边界
+
+- `connected` 只表示 WebSocket 已连接；以平台心跳为准。收到 `1008 authentication failed` 会停止重连，核对 ID 和令牌后重新启动。
+- 从 `manifest.json` 读取工单编号，按 `sdlc.json.currentStepId` 读取当前步骤的 `instruction`、`checklist` 和 `gatePolicy`，使用 `TASK_PROGRESS` 结构化事件显示进度。派单成功不等于整个工单完成。
+- 有交接时将 `handoff-proposal.json` 放入 V2 `TASK_RESULT.handoff`，不再额外发 `TASK_HANDOFF`。查看 `TASK_HANDOFF_RESULT` 和 `TASK_RESULT_ACK` 判断是否成功。未确认结果只在进程内保留，重连或下次心跳重发；重启前先等到最终 ACK。
+- `passCriteria` 是交给模型的文字要求，不是平台审批按钮。需要明确确认时应交还真人；不会自动批准。尚未实现 `DISPATCH_REQUESTS_V1` 的正式审批和问答，不能把人工交接当作正式审批。
+
+## Claude Code 快速开始（本地 AutoWonder 部署）
+
+```bash
+npm install && npm run build
+
+# 1. 平台侧创建执行器（MCP autowonder.create_executor 或 API；
+#    clientKind 目前只有 QODER_CLI / QODER_CN_CLI 可选）
+#    记下返回的 executor id 和 token
+# 2. 启动 daemon
+AWCE_WS_URL=ws://127.0.0.1:7001/ws/executor \
+AWCE_EXECUTOR_ID=<id> AWCE_EXECUTOR_TOKEN=<exec_...> \
+AWCE_WORKSPACE_ROOT=/tmp/awce-runs \
+node dist/main.js
+# 3. 平台执行器列表应显示 ONLINE（依赖首帧心跳，daemon 已内置）
+# 4. 指派一个工单给对应 agent → 观察 daemon 日志走完
+#    ACK → capsule(验签) → prompt → claude → artifacts/checkpoint → RESULT(V2)
+
+npm test   # 构建并跑协议单测（Ed25519 验签等）
+```
+
+环境变量全表见 [docs/SPEC.md](docs/SPEC.md)（`AWCE_WS_URL / EXECUTOR_ID / EXECUTOR_TOKEN / AGENT_BIN / AGENT_MODEL / WORKSPACE_ROOT / MAX_CONCURRENT / LOG_LEVEL`）。
+
+## Docker
+
+```bash
+docker build -t awce .
+# 引擎（claude CLI）不打进镜像 —— 挂载或安装后用 AWCE_AGENT_BIN 指向它：
+docker run --rm \
+  -e AWCE_WS_URL=ws://host.docker.internal:7001/ws/executor \
+  -e AWCE_EXECUTOR_ID=<id> -e AWCE_EXECUTOR_TOKEN=<exec_...> \
+  -e AWCE_AGENT_BIN=claude \
+  -v "$HOME/.claude:/home/node/.claude" \
+  -v awce-workspace:/workspace \
+  awce
+```
+
+多阶段构建（build → prod 依赖 + dist），镜像 ~238MB，非 root 运行。容器内连接宿主机 AutoWonder 用 `host.docker.internal`。
+
+## 免责与边界
+
+- 本项目不是阿里云官方项目，也不属于 AutoWonder 官方发行。
+- 协议依据社区版 1.0.0 的公开文档（`docs/scheduler-executor-protocol.md`）与本地部署实测；协议演进可能导致不兼容，会跟进适配。
+- 执行器在平台侧注册为 `QODER_CLI` 类型（平台仅开放该类型的新建），引擎实际为 Claude Code —— 类型仅用于平台元数据/启动命令展示，不影响协议行为。
+- 本地 1.5.x 以服务端 `DispatchResultCoordinator` 的 V2 交接约定为准；上游 SPEC 的独立交接帧示例仅供历史参考。
+
+## English
+
+An open-source, protocol-compatible executor for the [AutoWonder](https://github.com/aliyun/alibabacloud-autowonder) community edition that uses Claude Code (headless) as the execution engine. The official runtime is a closed-source Go daemon and the platform only allows creating `QODER_CLI`-kind executors — this project fills that gap with a fully open Node/TypeScript implementation (zero runtime dependencies beyond `ws`).
+
+### What it implements
+
+The complete scheduler↔executor protocol surface, verified end-to-end against a live community deployment:
+
+- **Dispatch loop** — WebSocket `/ws/executor` auth, `TASK_DISPATCH → ACK → PROGRESS → RESULT` with immediate-connect heartbeat (the platform derives ONLINE from the persisted heartbeat timestamp, not the session)
+- **Capsule handling** — task-package download, md5 + whole-archive sha256 + per-file sha256 verification, UTF-8-safe extraction (teammate paths carry Chinese role names), path-traversal guard
+- **Package signatures** — declares `TASK_PACKAGE_SIGNATURE_V1` and hard-verifies Ed25519 envelopes when present (byte-exact six-line payload rebuild, `signatureRef` key pinning, expiry). The community packager never wires the signer, so community packages arrive unsigned and pass with a note
+- **Inventory heartbeats** — `dispatch_inventory_v1`: capacity, running/owned dispatch ids; the server renews active leases from this, so unreported long-running steps get reclaimed as dead
+- **Multi-agent relay** — `TASK_HANDOFF` with both variants verified live (AGENT_DISPATCHED cross-role relay + HUMAN_ASSIGNED handback); community edition's step auto-advance is stubbed, so handoff is the relay mechanism
+- **Checkpoints & crash recovery** — RECOVERY snapshots mid-run, V2 results (UUID `resultId` + COMPLETION-checkpoint pin, idempotent replay), and a verified kill-9 recovery loop: empty-inventory reconcile + 120s grace → replacement dispatch with a signed checkpoint URL → download/verify → inject Resume context → the agent continues from the real state
+
+### Quick start
+
+```bash
+npm install && npm run build
+AWCE_WS_URL=ws://127.0.0.1:7001/ws/executor \
+AWCE_EXECUTOR_ID=<id> AWCE_EXECUTOR_TOKEN=<exec_...> \
+AWCE_WORKSPACE_ROOT=/tmp/awce-runs node dist/main.js
+# Assign a workitem to the agent; watch: ACK → capsule → claude → artifacts → RESULT
+npm test  # build + protocol unit tests
+```
+
+Engine defaults to Claude Code. Set `AWCE_PROVIDER=codex` for Codex CLI. `AWCE_AGENT_BIN` overrides the executable, not the provider protocol. Agents signal step failure by writing `artifacts/FAILURE` (headless exit codes can't express "the work failed").
+
+Not an official Alibaba Cloud project. See [docs/SPEC.md](docs/SPEC.md) for the implementation spec and eight batches of source-level protocol findings (Chinese).

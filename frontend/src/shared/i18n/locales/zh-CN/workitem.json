@@ -1789,6 +1789,7 @@
       "skipped": "已跳过",
       "stale": "待重跑",
       "cancelled": "已取消",
+      "waiting": "已交接，等待人工确认",
       "interrupted": "已结束，完成记录缺失"
     }
   },

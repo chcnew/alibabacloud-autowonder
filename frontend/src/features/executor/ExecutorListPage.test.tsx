@@ -143,7 +143,7 @@ describe('ExecutorListPage', () => {
     renderPage(); await expandAgentGroup(user, 'A（未编队）');
     expect(screen.getByText('Qoder Cloud Agent（国际版）')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '启动命令' })).not.toBeInTheDocument();
-    expect(CREATABLE_CLIENT_KINDS.map(k => k.value)).toEqual(['QODER_CN_CLI', 'QODER_CLI']);
+    expect(CREATABLE_CLIENT_KINDS.map(k => k.value)).toEqual(['QODER_CN_CLI', 'QODER_CLI', 'CODEX_CLI']);
   });
   it('shows the localized cloud-auto model label for QCA instead of the raw auto id', async () => {
     const user = userEvent.setup();
@@ -985,7 +985,7 @@ describe('ExecutorListPage', () => {
     expect(screen.getByText('Qoder CLI')).toBeInTheDocument();
     expect(screen.getByText('Qoder CLI CN')).toBeInTheDocument();
     expect(screen.queryByText('Claude Code')).not.toBeInTheDocument();
-    expect(screen.queryByText('Codex CLI')).not.toBeInTheDocument();
+    expect(screen.getByText('Codex CLI')).toBeInTheDocument();
     expect(screen.queryByText('Cursor CLI')).not.toBeInTheDocument();
     expect(screen.getByText('记忆模式')).toBeInTheDocument();
     expect(screen.getByText('Qoder 模型')).toBeInTheDocument();
@@ -1369,11 +1369,11 @@ describe('ExecutorListPage', () => {
     expect(isClientKindMissing('CLAUDE_CODE')).toBe(false);
   });
 
-  it('restricts creatable client kinds to the two Qoder CLIs', () => {
-    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['QODER_CN_CLI', 'QODER_CLI']);
+  it('offers both Qoder CLIs and Codex', () => {
+    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['QODER_CN_CLI', 'QODER_CLI', 'CODEX_CLI']);
   });
 
-  it('offers only Qoder kinds in the create modal while the list keeps rendering legacy kinds', async () => {
+  it('switches to Codex fields without offering legacy client kinds', async () => {
     const user = userEvent.setup();
     server.use(
       http.get('/api/agents', () => HttpResponse.json({
@@ -1396,7 +1396,10 @@ describe('ExecutorListPage', () => {
     expect(within(createDialog).getByText('Qoder CLI')).toBeInTheDocument();
     expect(within(createDialog).getByText('Qoder CLI CN')).toBeInTheDocument();
     expect(within(createDialog).queryByText('Claude Code')).not.toBeInTheDocument();
-    expect(within(createDialog).queryByText('Codex CLI')).not.toBeInTheDocument();
+    await user.click(within(createDialog).getByRole('button', { name: 'Codex CLI' }));
+    expect(within(createDialog).getByLabelText('Codex 模型 ID')).toBeInTheDocument();
+    expect(within(createDialog).queryByText('上下文窗口')).not.toBeInTheDocument();
+    expect(within(createDialog).queryByText('记忆模式')).not.toBeInTheDocument();
     expect(within(createDialog).queryByText('Cursor CLI')).not.toBeInTheDocument();
   });
 
@@ -1971,7 +1974,7 @@ describe('ExecutorListPage', () => {
 
   it('hides Qoder fields in the modal for non-Qoder executors', async () => {
     const user = userEvent.setup();
-    serveExecutor({ clientKind: 'CODEX_CLI' });
+    serveExecutor({ clientKind: 'CODEX_CLI' }, { memoryMode: 'platform', model: 'gpt-5', reasoningEffort: 'high' });
     renderPage();
 
     await expandAgentGroup(user, 'A（未编队）');
@@ -1979,6 +1982,9 @@ describe('ExecutorListPage', () => {
 
     expect(await screen.findByText(/启动命令 · dev-machine-01/)).toBeInTheDocument();
     expect(screen.queryByText('Qoder 模型')).not.toBeInTheDocument();
+    expect(await screen.findByDisplayValue('gpt-5')).toBeInTheDocument();
+    expect(await screen.findByText(/AWCE_PROVIDER=codex/)).toHaveTextContent('node dist/main.js');
+    expect(screen.queryByText('编辑完整命令')).not.toBeInTheDocument();
   });
 
   // ---------- 历史缺类型（client_kind NULL/空白）执行器的恢复 ----------

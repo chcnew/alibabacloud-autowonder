@@ -147,7 +147,7 @@ public class ExecutorLaunchConfigService {
         LaunchConfig stored = parse(executor.getLaunchConfig());
         int version = versionOf(executor);
         String provider = ExecutorLaunchOptionsService.resolveProvider(executor.getClientKind());
-        ExecutorLaunchConfigVO vo = toVo(stored, version, "qca".equals(provider) || ExecutorLaunchOptionsService.isQoderFamily(provider));
+        ExecutorLaunchConfigVO vo = toVo(stored, version, provider);
         vo.setMaxConcurrentDispatchesCeiling(ceilingOf(executor));
         return vo;
     }
@@ -183,7 +183,7 @@ public class ExecutorLaunchConfigService {
         }
         finishManagedUpdate(managedUpdate);
         String provider = ExecutorLaunchOptionsService.resolveProvider(kindToPersist != null ? kindToPersist : executor.getClientKind());
-        ExecutorLaunchConfigVO vo = toVo(stored, expectedVersion + 1, "qca".equals(provider) || ExecutorLaunchOptionsService.isQoderFamily(provider));
+        ExecutorLaunchConfigVO vo = toVo(stored, expectedVersion + 1, provider);
         vo.setMaxConcurrentDispatchesCeiling(ceilingOf(executor, stored));
         return vo;
     }
@@ -226,7 +226,7 @@ public class ExecutorLaunchConfigService {
                 req.getReasoningEffort(), req.getContextWindow(), true);
         stored.runtimeStorageHandoff = previous.runtimeStorageHandoff;
         stored.managedConcurrencyCeiling = previous.managedConcurrencyCeiling;
-        stored.maxConcurrentDispatches = resolveMaxConcurrentDispatches(req.getMaxConcurrentDispatches() != null
+        stored.maxConcurrentDispatches = resolveConcurrency(clientKind, req.getMaxConcurrentDispatches() != null
                 ? req.getMaxConcurrentDispatches() : previous.maxConcurrentDispatches);
         stored.modelUpgradePolicy = req.getModelUpgradePolicy() == null
                 ? previous.modelUpgradePolicy : validatePolicy(tenantId, req.getModelUpgradePolicy(),
@@ -262,8 +262,8 @@ public class ExecutorLaunchConfigService {
         if (executorDao.updateLaunchConfig(id, tenantId, mergePolicy(executor.getLaunchConfig(), stored.modelUpgradePolicy), request.getVersion(), userId) == 0)
             throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_VERSION_CONFLICT);
         finishManagedUpdate(managedUpdate);
-        ExecutorLaunchConfigVO vo = toVo(stored, request.getVersion() + 1, ExecutorLaunchOptionsService.isQoderFamily(
-                ExecutorLaunchOptionsService.resolveProvider(executor.getClientKind())));
+        ExecutorLaunchConfigVO vo = toVo(stored, request.getVersion() + 1,
+                ExecutorLaunchOptionsService.resolveProvider(executor.getClientKind()));
         vo.setMaxConcurrentDispatchesCeiling(ceilingOf(executor));
         return vo;
     }
@@ -352,7 +352,8 @@ public class ExecutorLaunchConfigService {
                 req == null ? null : req.getReasoningEffort(),
                 req == null ? null : req.getContextWindow(),
                 explicitModel);
-        config.maxConcurrentDispatches = resolveMaxConcurrentDispatches(req == null ? null : req.getMaxConcurrentDispatches());
+        config.maxConcurrentDispatches = resolveConcurrency(req == null ? null : req.getClientKind(),
+                req == null ? null : req.getMaxConcurrentDispatches());
         return config;
     }
 
@@ -374,6 +375,10 @@ public class ExecutorLaunchConfigService {
         String provider = ExecutorLaunchOptionsService.resolveProvider(executor.getClientKind());
         if (!isNotBlank(stored.memoryMode)) {
             throw incomplete();
+        }
+        if (ExecutorLaunchOptionsService.PROVIDER_CODEX.equals(provider)) {
+            stored.contextWindow = null;
+            return stored;
         }
         if (!ExecutorLaunchOptionsService.isQoderFamily(provider)) {
             stored.model = null;
@@ -409,6 +414,15 @@ public class ExecutorLaunchConfigService {
         String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
         LaunchConfig config = new LaunchConfig();
         config.memoryMode = options.resolveMemoryMode(memoryMode);
+        if (ExecutorLaunchOptionsService.PROVIDER_CODEX.equals(provider)) {
+            config.model = isNotBlank(model) ? model.trim() : null;
+            config.reasoningEffort = isNotBlank(reasoningEffort) ? reasoningEffort.trim() : null;
+            if ((config.model != null && !config.model.matches("[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,199}"))
+                    || (config.reasoningEffort != null && !ExecutorLaunchOptionsService.CODEX_EFFORTS.contains(config.reasoningEffort))) {
+                throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.codex.options_invalid", null, "Codex 模型或推理强度无效");
+            }
+            return config;
+        }
         if (!ExecutorLaunchOptionsService.isQoderFamily(provider)) {
             return config;
         }
@@ -463,10 +477,12 @@ public class ExecutorLaunchConfigService {
         }
     }
 
-    private static ExecutorLaunchConfigVO toVo(LaunchConfig config, int version, boolean qoder) {
+    private static ExecutorLaunchConfigVO toVo(LaunchConfig config, int version, String provider) {
+        boolean qoder = ExecutorLaunchOptionsService.isQoderFamily(provider) || "qca".equals(provider);
+        boolean supportsModel = qoder || ExecutorLaunchOptionsService.PROVIDER_CODEX.equals(provider);
         ExecutorLaunchConfigVO vo = new ExecutorLaunchConfigVO();
-        vo.setModel(qoder ? config.model : null);
-        vo.setReasoningEffort(qoder ? config.reasoningEffort : null);
+        vo.setModel(supportsModel ? config.model : null);
+        vo.setReasoningEffort(supportsModel ? config.reasoningEffort : null);
         vo.setContextWindow(qoder ? config.contextWindow : null);
         vo.setMemoryMode(config.memoryMode);
         vo.setMaxConcurrentDispatches(config.maxConcurrentDispatches);
@@ -497,6 +513,13 @@ public class ExecutorLaunchConfigService {
                     "启动参数过长或包含控制字符");
         }
         return value;
+    }
+
+    private static int resolveConcurrency(String clientKind, Integer value) {
+        if (ExecutorLaunchOptionsService.CLIENT_KIND_CODEX.equals(clientKind) && value != null && (value < 1 || value > 50)) {
+            throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.codex.concurrency_invalid", null, "Codex 最大并发任务数必须为 1 到 50 的整数");
+        }
+        return resolveMaxConcurrentDispatches(value);
     }
 
     public static int resolveMaxConcurrentDispatches(Integer value) {

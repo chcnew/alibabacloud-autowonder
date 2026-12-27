@@ -296,7 +296,7 @@ export interface DispatchAttempt {
 export interface StepTiming {
   stepId: number;
   name: string;
-  status: DeliveryStep['status'] | 'interrupted';
+  status: DeliveryStep['status'] | 'interrupted' | 'waiting';
   durationMs: number | null;
 }
 

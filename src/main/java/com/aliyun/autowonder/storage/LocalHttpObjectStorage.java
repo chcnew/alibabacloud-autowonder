@@ -1,12 +1,19 @@
 package com.aliyun.autowonder.storage;
 
+import com.aliyun.autowonder.util.MessageDigestUtil;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Process-local object storage that exposes short-lived HTTP URLs to a daemon on the same host.
+ * Local object storage with optional disk persistence and process-local HTTP grants.
  *
  * <p>This backend is intended for native local development only. It must be enabled explicitly;
  * production continues to use OSS or S3. Opaque 256-bit grants keep object references out of URLs
@@ -17,8 +24,14 @@ public final class LocalHttpObjectStorage implements ObjectStorage {
     private final ConcurrentHashMap<String, Grant> grants = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
     private final String baseUrl;
+    private final Path directory;
 
     public LocalHttpObjectStorage(String baseUrl) {
+        this(baseUrl, null);
+    }
+
+    LocalHttpObjectStorage(String baseUrl, Path directory) {
+        this.directory = directory;
         if (baseUrl == null || baseUrl.isBlank()) {
             throw new IllegalArgumentException("local-object-storage.base-url is required");
         }
@@ -28,8 +41,31 @@ public final class LocalHttpObjectStorage implements ObjectStorage {
     @Override
     public StoredObject put(String bucket, String key, byte[] data) {
         String ref = bucket + "/" + key;
-        objects.put(ref, data.clone());
+        store(ref, data);
         return new StoredObject(ref, StorageRefs.md5Hex(data), data.length);
+    }
+
+    private Path path(String ref) {
+        // Object keys are opaque, never user-controlled filesystem paths.
+        return directory.resolve(MessageDigestUtil.sha256Hex(ref));
+    }
+
+    private void store(String ref, byte[] data) {
+        if (directory == null) {
+            objects.put(ref, data.clone());
+            return;
+        }
+        try {
+            Path temp = Files.createTempFile(directory, ".upload-", ".tmp");
+            try {
+                Files.write(temp, data);
+                Files.move(temp, path(ref), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException failure) {
+            throw new ObjectStorageException("write local object failed", null, ref, null, failure);
+        }
     }
 
     @Override
@@ -39,6 +75,15 @@ public final class LocalHttpObjectStorage implements ObjectStorage {
 
     @Override
     public java.io.InputStream openStream(String ossRef) {
+        if (directory != null) {
+            try {
+                return Files.newInputStream(path(ossRef), LinkOption.NOFOLLOW_LINKS);
+            } catch (NoSuchFileException missing) {
+                return null;
+            } catch (IOException failure) {
+                throw new ObjectStorageException("open local object failed", null, ossRef, null, failure);
+            }
+        }
         byte[] value = objects.get(ossRef);
         return value == null ? null : new java.io.ByteArrayInputStream(value);
     }
@@ -58,9 +103,14 @@ public final class LocalHttpObjectStorage implements ObjectStorage {
     @Override
     public byte[] get(String ossRef, int maxBytes) {
         if (maxBytes < 0) throw new IllegalArgumentException("Negative object size limit");
-        byte[] value = objects.get(ossRef);
-        if (value != null && value.length > maxBytes) throw new SizeLimitExceededException();
-        return value == null ? null : value.clone();
+        try (var stream = openStream(ossRef)) {
+            if (stream == null) return null;
+            byte[] value = stream.readNBytes(maxBytes);
+            if (stream.read() != -1) throw new SizeLimitExceededException();
+            return value;
+        } catch (IOException failure) {
+            throw new ObjectStorageException("read local object failed", null, ossRef, null, failure);
+        }
     }
 
     @Override
@@ -75,12 +125,20 @@ public final class LocalHttpObjectStorage implements ObjectStorage {
 
     @Override
     public boolean exists(String ossRef) {
-        return objects.containsKey(ossRef);
+        return directory == null ? objects.containsKey(ossRef) : Files.isRegularFile(path(ossRef), LinkOption.NOFOLLOW_LINKS);
     }
 
     @Override
     public void delete(String ossRef) {
-        objects.remove(ossRef);
+        if (directory == null) {
+            objects.remove(ossRef);
+            return;
+        }
+        try {
+            Files.deleteIfExists(path(ossRef));
+        } catch (IOException failure) {
+            throw new ObjectStorageException("delete local object failed", null, ossRef, null, failure);
+        }
     }
 
     public byte[] download(String token) {
@@ -91,7 +149,7 @@ public final class LocalHttpObjectStorage implements ObjectStorage {
     public boolean upload(String token, byte[] data) {
         Grant grant = validGrant(token, true);
         if (grant == null) return false;
-        objects.put(grant.ref(), data.clone());
+        store(grant.ref(), data);
         return true;
     }
 

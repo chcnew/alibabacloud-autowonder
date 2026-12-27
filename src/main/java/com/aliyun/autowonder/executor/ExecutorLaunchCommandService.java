@@ -166,13 +166,37 @@ public class ExecutorLaunchCommandService {
         if (publicBaseUrl == null || publicBaseUrl.isBlank()) {
             throw BizException.keyed(ErrorCode.SYSTEM_ERROR, "executor.mcp_address_missing", null, "平台 MCP 地址未配置，无法生成执行器启动命令");
         }
-        // 只有明确保存的新固定版本生效；历史残留值继续跟随平台推荐版本。
-        String runtimeVersion = Boolean.TRUE.equals(config.runtimeVersionPinned) && config.runtimeVersion != null
-                ? config.runtimeVersion : brandingService.recommendedRuntimeVersion();
         String wsUrl = buildWsUrl(publicBaseUrl);
         String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
         boolean qoderFamily = ExecutorLaunchOptionsService.isQoderFamily(provider);
 
+        ExecutorLaunchCommandVO vo = new ExecutorLaunchCommandVO();
+        vo.setExecutorId(executorId);
+        vo.setClientKind(clientKind);
+        vo.setProvider(provider);
+        vo.setMemoryMode(memoryMode);
+        vo.setWsUrl(wsUrl);
+        if (ExecutorLaunchOptionsService.PROVIDER_CODEX.equals(provider)) {
+            // The local runner reads its credential from the environment, never from shell history.
+            int capacity = Math.min(maxConcurrentDispatches, 50);
+            vo.setOs(OS_POSIX);
+            vo.setShell(SHELL_BASH);
+            vo.setModel(model);
+            vo.setReasoningEffort(reasoningEffort);
+            vo.setMaxConcurrentDispatches(capacity);
+            vo.setDebug(debug);
+            vo.setCommand("(read -rsp 'AWCE_EXECUTOR_TOKEN: ' AWCE_EXECUTOR_TOKEN && echo && export AWCE_EXECUTOR_TOKEN && "
+                    + "AWCE_PROVIDER=codex AWCE_AGENT_BIN=codex AWCE_WS_URL=" + quotePosixArg(wsUrl)
+                    + " AWCE_EXECUTOR_ID=" + executorId + " AWCE_MAX_CONCURRENT=" + capacity
+                    + " AWCE_AGENT_MODEL=" + quotePosixArg(model == null ? "" : model)
+                    + " AWCE_REASONING_EFFORT=" + quotePosixArg(reasoningEffort == null ? "" : reasoningEffort)
+                    + " AWCE_WORKSPACE_ROOT=\"$HOME/.awce/codex/" + executorId + "\""
+                    + (debug ? " AWCE_LOG_LEVEL=debug" : "") + " node dist/main.js)");
+            return vo;
+        }
+        // 只有明确保存的新固定版本生效；历史残留值继续跟随平台推荐版本。
+        String runtimeVersion = Boolean.TRUE.equals(config.runtimeVersionPinned) && config.runtimeVersion != null
+                ? config.runtimeVersion : brandingService.recommendedRuntimeVersion();
         List<String> argv = new ArrayList<>(List.of(
                 "npx", "-y", RuntimeNpmPackage.spec(runtimeVersion), "connect",
                 "--ws-url", wsUrl,
@@ -204,16 +228,10 @@ public class ExecutorLaunchCommandService {
             command = joinPosix(argv);
         }
 
-        ExecutorLaunchCommandVO vo = new ExecutorLaunchCommandVO();
-        vo.setExecutorId(executorId);
-        vo.setClientKind(clientKind);
-        vo.setProvider(provider);
-        vo.setMemoryMode(memoryMode);
         vo.setMaxConcurrentDispatches(maxConcurrentDispatches);
         vo.setModel(qoderFamily ? model : null);
         vo.setReasoningEffort(qoderFamily ? reasoningEffort : null);
         vo.setContextWindow(qoderFamily ? contextWindow : null);
-        vo.setWsUrl(wsUrl);
         vo.setRuntimeVersion(runtimeVersion);
         vo.setWorkspaceRoot(config.workspaceRoot);
         vo.setDaemonName(config.daemonName);

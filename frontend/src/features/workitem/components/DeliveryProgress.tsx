@@ -66,7 +66,7 @@ interface DeliveryProgressProps {
 
 export { formatDuration } from '../duration';
 
-export type StepDisplayStatus = DeliveryStep['status'] | 'cancelled' | 'interrupted';
+export type StepDisplayStatus = DeliveryStep['status'] | 'cancelled' | 'interrupted' | 'waiting';
 
 export type ConvergedDeliveryStep = Omit<DeliveryStep, 'status' | 'subSteps'> & {
   status: StepDisplayStatus;
@@ -142,7 +142,7 @@ function StepIcon({ step, index, pausing = false }: { step: ConvergedDeliverySte
   if (step.status === 'failed') {
     return <CloseCircleFilled aria-hidden="true" style={{ color: 'var(--aw-error-deep)', fontSize: 16 }} />;
   }
-  if (step.status === 'paused') {
+  if (step.status === 'paused' || step.status === 'waiting') {
     return <span style={{ color: 'var(--aw-warning-deep)', display: 'inline-flex' }}><AwStrokeIcon name="pause" size={16} /></span>;
   }
   if (step.status === 'skipped' || step.status === 'stale' || step.status === 'interrupted' || step.planStatus === 'SKIPPED') {
@@ -270,7 +270,7 @@ function StepCard({ step, index, attempts, renderControlTimeline, collapsible = 
     || step.planStatus === 'REUSED' || step.planStatus === 'SKIPPED';
   const isFailed = step.status === 'failed';
   const isInterrupted = step.status === 'interrupted';
-  const executionLabel = step.planStatus === 'SKIPPED' ? t('delivery.noExecution') : isDone ? t('delivery.completed') : isCancelling ? t('delivery.ending') : isPausing ? t('delivery.pausing') : isActive ? step.executionStatus ? dispatchExecutionLabel(step.executionStatus, step.waitingReason) : t('delivery.running') : isPaused ? t('delivery.paused') : isCancelled ? t('delivery.cancelled') : isFailed ? t('delivery.failed') : isInterrupted ? t('stepTiming.status.interrupted') : t('delivery.pending');
+  const executionLabel = step.status === 'waiting' ? t('stepTiming.status.waiting') : step.planStatus === 'SKIPPED' ? t('delivery.noExecution') : isDone ? t('delivery.completed') : isCancelling ? t('delivery.ending') : isPausing ? t('delivery.pausing') : isActive ? step.executionStatus ? dispatchExecutionLabel(step.executionStatus, step.waitingReason) : t('delivery.running') : isPaused ? t('delivery.paused') : isCancelled ? t('delivery.cancelled') : isFailed ? t('delivery.failed') : isInterrupted ? t('stepTiming.status.interrupted') : t('delivery.pending');
   const planLabel = step.planStatus === 'RUN'
     ? t('delivery.rerun')
     : step.planStatus === 'REUSED'
@@ -969,7 +969,7 @@ type StepTone = 'done' | 'current' | 'warn' | 'error' | 'muted' | 'pending';
 /** 右轨步进与工作台流程条共用一套阶段色调；沿用原 stageDotClass 的状态语义。 */
 function stepTone(step: ConvergedDeliveryStep): StepTone {
   if (step.status === 'pending') return 'pending';
-  if (stepIsPausing(step) || step.status === 'paused' || step.status === 'stale' || step.status === 'interrupted') return 'warn';
+  if (stepIsPausing(step) || step.status === 'waiting' || step.status === 'paused' || step.status === 'stale' || step.status === 'interrupted') return 'warn';
   if (step.status === 'failed') return 'error';
   if (step.status === 'active') return 'current';
   if (step.status === 'cancelled' || step.status === 'skipped') return 'muted';

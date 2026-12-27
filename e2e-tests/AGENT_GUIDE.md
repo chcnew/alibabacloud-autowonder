@@ -42,6 +42,15 @@ failed phase by manually launching another database, Redis, MinIO, or JVM.
 Treat `LIFECYCLE|END|PASS` as startup completion and
 `LIFECYCLE|END|FAIL` as failure; a path announcement alone is not completion.
 
+## Docker-free WSL development
+
+For local development only, follow [the WSL quickstart](../docs/community/wsl-dev.md)
+and run `./e2e-tests/verify.sh --dev --project-root "$(pwd -P)"`. It starts Spring
+Boot and Vite in the foreground against native MySQL and Redis, and uses the
+disk-backed development object store (`LOCAL_OBJECT_STORAGE_DIRECTORY`, default
+`~/.local/share/autowonder/wsl-dev/objects`). It does not create lifecycle state and is
+not a substitute for `--start` and `--check` when verifying a release.
+
 ## Read runtime information safely
 
 After `VERDICT=STARTED`, read `runtime.json` first. It contains the platform URL,

@@ -92,6 +92,28 @@ class DispatchRuntimeTelemetryEventTest {
     }
 
     @Test
+    void initialProgressLocksWorkitemBeforeDispatchAndRechecksOwnership() {
+        var recovery = mock(DispatchRecoveryService.class);
+        service.setRecoveryService(recovery);
+        var manager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        when(manager.getTransaction(any())).thenReturn(mock(org.springframework.transaction.TransactionStatus.class));
+        service.setTransactionManager(manager);
+        var subject = new DispatchDO();
+        subject.setId(44L);
+        subject.setTenantId(1L);
+        subject.setWorkitemId(42L);
+        subject.setStatus(DispatchStatus.ACKED);
+        subject.setExecutorId(51L);
+        when(dispatchDao.findById(44L)).thenReturn(subject);
+        when(dispatchDao.findByIdForUpdate(1L, 44L)).thenReturn(null);
+        org.junit.jupiter.api.Assertions.assertFalse(service.onProgress(1L, 51L, 44L, new JSONObject()));
+        var order = inOrder(recovery, dispatchDao);
+        order.verify(recovery).lockWorkitemControl(subject);
+        order.verify(dispatchDao).findByIdForUpdate(1L, 44L);
+        verifyNoInteractions(runtimeEventDao);
+    }
+
+    @Test
     void lockedProgressRejectsFormerOwnerAndPublishesOnlyAfterCommit() {
         var previous = new DispatchDO();
         previous.setId(44L);

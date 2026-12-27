@@ -33,6 +33,8 @@ public class ExecutorLaunchOptionsService {
     public static final String PROVIDER_QODER_CN = "qodercn";
     public static final String PROVIDER_CLAUDE = "claude";
     public static final String PROVIDER_CODEX = "codex";
+    public static final String CLIENT_KIND_CODEX = "CODEX_CLI";
+    static final List<String> CODEX_EFFORTS = List.of("low", "medium", "high", "xhigh");
     public static final String PROVIDER_CURSOR = "cursor";
 
     public static final String MEMORY_MODE_PLATFORM = "platform";
@@ -54,7 +56,8 @@ public class ExecutorLaunchOptionsService {
     /** Client kinds an operator may create; the page hides every other kind from the create form. */
     private static final List<SelectOptionVO> CREATABLE_CLIENT_KINDS = List.of(
             new SelectOptionVO(CLIENT_KIND_QODER_CLI, "Qoder CLI", "国际版 Qoder CLI 执行器"),
-            new SelectOptionVO(CLIENT_KIND_QODER_CN_CLI, "Qoder CLI CN", "国内版 Qoder CLI 执行器"));
+            new SelectOptionVO(CLIENT_KIND_QODER_CN_CLI, "Qoder CLI CN", "国内版 Qoder CLI 执行器"),
+            new SelectOptionVO(CLIENT_KIND_CODEX, "Codex CLI", "本地 Codex CLI 执行器"));
 
     private static final Map<String, String> PROVIDER_BY_CLIENT_KIND;
 
@@ -64,7 +67,7 @@ public class ExecutorLaunchOptionsService {
         providers.put(CLIENT_KIND_QODER_CLI, PROVIDER_QODER);
         providers.put("QODER_CLOUD_AGENT", "qca");
         providers.put("CLAUDE_CODE", PROVIDER_CLAUDE);
-        providers.put("CODEX_CLI", PROVIDER_CODEX);
+        providers.put(CLIENT_KIND_CODEX, PROVIDER_CODEX);
         providers.put("CURSOR_CLI", PROVIDER_CURSOR);
         PROVIDER_BY_CLIENT_KIND = Map.copyOf(providers);
     }
@@ -114,8 +117,8 @@ public class ExecutorLaunchOptionsService {
 
     public static List<SelectOptionVO> creatableClientKinds() {
         return CREATABLE_CLIENT_KINDS.stream().map(option -> new SelectOptionVO(option.getValue(),
-                option.getLabel(), SystemMessages.render(CLIENT_KIND_QODER_CLI.equals(option.getValue())
-                        ? "executor.option.client.qoder_cli.description" : "executor.option.client.qoder_cn_cli.description",
+                option.getLabel(), SystemMessages.render("executor.option.client."
+                        + option.getValue().toLowerCase(Locale.ROOT) + ".description",
                 null, option.getDescription()))).toList();
     }
 
@@ -167,7 +170,7 @@ public class ExecutorLaunchOptionsService {
 
     public static boolean isCreatableClientKind(String clientKind) {
         String canonical = canonicalClientKind(clientKind);
-        return CLIENT_KIND_QODER_CLI.equals(canonical) || CLIENT_KIND_QODER_CN_CLI.equals(canonical);
+        return CREATABLE_CLIENT_KINDS.stream().anyMatch(kind -> kind.getValue().equals(canonical));
     }
 
     /**
@@ -176,16 +179,25 @@ public class ExecutorLaunchOptionsService {
      */
     public ExecutorLaunchOptionsVO launchOptions(long tenantId, String clientKind) {
         String canonical = requireCreatableClientKind(clientKind);
-        // requireCreatableClientKind already limits the provider to the Qoder family, so a catalog always applies.
         String provider = resolveProvider(canonical);
-        ProviderModelCatalogVO catalog = liveCatalog(tenantId, provider);
-        List<SelectOptionVO> models = catalog == null ? fallbackModels() : toOptions(catalog.getModels());
         ExecutorLaunchOptionsVO vo = new ExecutorLaunchOptionsVO();
         vo.setClientKind(canonical);
         vo.setProvider(provider);
-        vo.setModels(models);
-        vo.setReasoningEfforts(REASONING_EFFORTS.stream().map(option -> SelectOptionVO.of(option.getValue(),
+        boolean codex = PROVIDER_CODEX.equals(provider);
+        vo.setReasoningEfforts(REASONING_EFFORTS.stream()
+                .filter(option -> !codex || CODEX_EFFORTS.contains(option.getValue()))
+                .map(option -> SelectOptionVO.of(option.getValue(),
                 SystemMessages.render("executor.option.reasoning." + option.getValue(), null, option.getLabel()))).toList());
+        if (codex) {
+            vo.setModels(List.of());
+            vo.setContextWindows(List.of());
+            vo.setMemoryModes(List.of());
+            vo.setDefaultMemoryMode(DEFAULT_MEMORY_MODE);
+            return vo;
+        }
+        ProviderModelCatalogVO catalog = liveCatalog(tenantId, provider);
+        List<SelectOptionVO> models = catalog == null ? fallbackModels() : toOptions(catalog.getModels());
+        vo.setModels(models);
         vo.setContextWindows(CONTEXT_WINDOWS.stream().map(option -> SelectOptionVO.of(option.getValue(), option.getLabel())).toList());
         vo.setMemoryModes(MEMORY_MODES.stream().map(option -> new SelectOptionVO(option.getValue(),
                 SystemMessages.render("executor.option.memory." + option.getValue().replace('-', '_') + ".label", null, option.getLabel()),

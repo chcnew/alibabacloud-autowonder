@@ -435,8 +435,26 @@ class ExecutorLaunchConfigServiceTest {
     }
 
     @Test
-    void readStoredConfig_returns_only_memory_mode_for_a_non_qoder_executor() {
-        when(executorDao.findById(9L)).thenReturn(executor(9L, "CODEX_CLI",
+    void codexAllowsAnOptionalModelAndRejectsUnsupportedInputs() {
+        var req = create("CODEX_CLI", "platform", "gpt-5", "high", null);
+        var config = service.resolveForCreate(TENANT, req);
+        assertEquals("gpt-5", config.model);
+        assertEquals("high", config.reasoningEffort);
+        req.setMaxConcurrentDispatches(51);
+        assertThrows(BizException.class, () -> service.resolveForCreate(TENANT, req));
+        req.setMaxConcurrentDispatches(1);
+        req.setModel("bad;model");
+        assertThrows(BizException.class, () -> service.resolveForCreate(TENANT, req));
+        req.setModel(null);
+        req.setReasoningEffort("max");
+        assertThrows(BizException.class, () -> service.resolveForCreate(TENANT, req));
+        req.setReasoningEffort(null);
+        assertNull(service.resolveForCreate(TENANT, req).model);
+    }
+
+    @Test
+    void readStoredConfig_returns_only_memory_mode_for_a_legacy_claude_executor() {
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CLAUDE_CODE",
                 "{\"model\":\"qmodel_38max\",\"memoryMode\":\"provider-local\"}", 2));
 
         ExecutorLaunchConfigVO vo = service.readStoredConfig(9L, TENANT);

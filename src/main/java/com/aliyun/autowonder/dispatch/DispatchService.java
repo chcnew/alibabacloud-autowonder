@@ -2122,6 +2122,14 @@ public class DispatchService {
     private boolean ingestProgress(long workspaceId, Long executorId, long dispatchId, JSONObject frame) {
         log.info("dispatch onProgress dispatchId={} workspaceId={} frameKeys={}",
                 dispatchId, workspaceId, frame != null ? frame.keySet() : "null");
+        if (tx != null && recoveryService != null) {
+            // Match recovery.transition's control → dispatch lock order. Recheck ownership under the row lock below.
+            DispatchDO subject = dispatchDao.findById(dispatchId);
+            if (subject != null && workspaceId == subject.getTenantId()
+                    && (DispatchStatus.ACKED.equals(subject.getStatus()) || DispatchStatus.DISPATCHED.equals(subject.getStatus()))) {
+                recoveryService.lockWorkitemControl(subject);
+            }
+        }
         DispatchDO d = loadInboundRow(workspaceId, executorId, dispatchId, tx != null);
         if (d == null) {
             log.info("dispatch onProgress skip dispatchId={} reason=NOT_FOUND", dispatchId);

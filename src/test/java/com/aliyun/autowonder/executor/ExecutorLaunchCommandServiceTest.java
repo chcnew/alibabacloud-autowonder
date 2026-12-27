@@ -52,6 +52,21 @@ class ExecutorLaunchCommandServiceTest {
     }
 
     @Test
+    void codexUsesLocalBashAndPromptsForTokenEvenFromAWindowsBrowser() {
+        var vo = service.buildAt("fake-secret", 42L, "CODEX_CLI", "platform", "gpt-5", "high", null,
+                "windows", false, null, 3);
+        assertEquals("posix", vo.getOs());
+        String command = vo.getCommand();
+        assertTrue(command.contains("AWCE_PROVIDER=codex"));
+        assertTrue(command.contains("AWCE_WS_URL=" + WS_URL));
+        assertTrue(command.contains("AWCE_EXECUTOR_ID=42 AWCE_MAX_CONCURRENT=3"));
+        assertTrue(command.contains("AWCE_AGENT_MODEL=gpt-5 AWCE_REASONING_EFFORT=high"));
+        assertTrue(command.contains("node dist/main.js"));
+        assertFalse(command.contains("fake-secret"));
+        assertFalse(command.contains("npx"));
+    }
+
+    @Test
     void posixCommandMatchesThePageArgv() {
         ExecutorLaunchCommandVO vo = build("awexec_plain", "QODER_CLI", "platform", "qmodel_latest",
                 "medium", "260000", "posix", false, null);

@@ -20,7 +20,7 @@ public final class DispatchStepTimings {
 
     // Shared with the insights SQL cutoff; telemetry snapshots and upload bookkeeping are not activity.
     public static final Set<String> ACTIVITY_EVENT_TYPES = Set.of(
-            "step.started", "step.completed", "step.failed", "step.fix_required", "step.cancelled", "step.blocked",
+            "step.started", "step.completed", "step.failed", "step.fix_required", "step.cancelled", "step.blocked", "step.waiting",
             "step.reused", "step.stale", "step.skipped", "step.checklist_updated", "step.completion_requested", "completion_requested",
             "step.gate_started", "step.gate_finished", "step.gate_failed",
             "artifact.discovered", "artifact.hashed", "artifact.sealed",
@@ -104,7 +104,9 @@ public final class DispatchStepTimings {
             }
             if (last != null && "step.reused".equals(last.getEventType())) status = "reused";
             if (last != null && "step.skipped".equals(last.getEventType())) status = "skipped";
-            if ("active".equals(status) && !running) {
+            if (DispatchStatus.SUCCEEDED.equals(dispatch.getStatus()) && timeline.waitingForHuman(step)) {
+                status = "waiting";
+            } else if ("active".equals(status) && !running) {
                 status = DispatchStatus.PAUSED.equals(dispatch.getStatus()) ? "paused"
                         : DispatchStatus.CANCELED.equals(dispatch.getStatus()) ? "cancelled"
                         : DispatchStatus.FAILED.equals(dispatch.getStatus()) || DispatchStatus.TIMEOUT.equals(dispatch.getStatus())

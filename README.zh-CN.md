@@ -22,6 +22,8 @@ AutoWonder 源于阿里云内部的 AI 原生工程实践，**推动软件交付
 
 ### 本地部署
 
+在 WSL 中开发且不使用 Docker，请参阅 [WSL 原生开发指南](docs/community/wsl-dev.md)。
+
 要用 Docker Compose 快速在本地启动 AutoWonder，可以参阅[本地部署快速指南](local-deploy-quickstart.md)，
 也可以把下面的提示词复制给你的本地 Agent：qoder/qwenwork/codex/claude code ...
 
